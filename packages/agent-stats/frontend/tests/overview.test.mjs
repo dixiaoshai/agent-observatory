@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tokenParts, statistics, rankConcentration, toolOutputBytes } from '../src/lib/overview.ts';
+import { formatRate } from '../src/lib/format.ts';
 
 const turn = (overrides = {}) => ({
   id: 'a',
@@ -107,4 +108,15 @@ test('overview aggregates replace the per-turn tool array', () => {
   assert.equal(toolOutputBytes(turn({ tools: undefined, tool_output_bytes: 42 })), 42);
   // Detail responses keep the full array and stay supported.
   assert.equal(toolOutputBytes(turn({ tool_output_bytes: undefined })), null);
+});
+
+test('formatRate preserves sub-cent precision for per-million token unit prices', () => {
+  assert.equal(formatRate(3), '$3.00');
+  assert.equal(formatRate(1.5), '$1.50');
+  assert.equal(formatRate(0.15), '$0.15');
+  assert.equal(formatRate(0.075), '$0.075');
+  assert.equal(formatRate(0.044), '$0.044');
+  assert.equal(formatRate(0.006), '$0.006');
+  assert.equal(formatRate(0), '$0');
+  assert.equal(formatRate(null), '未知');
 });

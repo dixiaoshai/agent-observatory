@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agent_stats.archive import import_batch
 from agent_stats.core import Store
+from agent_stats.server import project_overview
 from test_pi_archive import record, page, usage
 
 
@@ -246,6 +247,85 @@ class RequestCoverageTests(unittest.TestCase):
         self.assertIsNone(result['summary']['estimated_cost'])
         self.assertEqual(result['summary']['estimated_cost_known'], 0.02)
         self.assertIsNone(result['summary']['request_coverage']['total_requests'])
+
+    def test_dsh_unmeasured_auxiliary_llm_requests_surface_on_ingest_and_subtree(self):
+        def aux(seq, native_type, turn_id='1', sid='parent', occurred=None):
+            row = record(seq, 'source.unknown', {'turn_id': turn_id, 'model': 'deepseek-flash'},
+                         sid=sid, runtime='dsh', occurred=occurred)
+            row['native_type'] = native_type
+            return row
+
+        first = {'input_tokens': 1000000, 'cached_input_tokens': 0, 'output_tokens': 0, 'total_tokens': 1000000}
+        rows = [
+            record(1, 'session.started', {'cwd': '/demo', 'created_at': '2026-12-03T02:00:00Z'},
+                   sid='parent', runtime='dsh', occurred='2026-12-03T02:00:00Z'),
+            record(2, 'turn.started', {'turn_id': '1'}, sid='parent', runtime='dsh', occurred='2026-12-03T02:00:01Z'),
+            aux(3, 'session/title-llm-request', turn_id='1', sid='parent', occurred='2026-12-03T02:00:02Z'),
+            aux(4, 'web/deepseek-search-llm-request', turn_id='1', sid='parent', occurred='2026-12-03T02:00:03Z'),
+            aux(5, 'web/deepseek-search-llm-request', turn_id='1', sid='parent', occurred='2026-12-03T02:00:04Z'),
+            record(6, 'usage.snapshot', usage('1', first, first, model='deepseek-flash'),
+                   sid='parent', runtime='dsh', occurred='2026-12-03T02:00:05Z'),
+            record(7, 'session.started', {'cwd': '/demo', 'created_at': '2026-12-03T02:01:00Z',
+                                          'parent_session_id': 'parent'},
+                   sid='child', runtime='dsh', occurred='2026-12-03T02:01:00Z'),
+            record(8, 'turn.started', {'turn_id': '1'}, sid='child', runtime='dsh', occurred='2026-12-03T02:01:01Z'),
+            aux(9, 'web/deepseek-search-llm-request', turn_id='1', sid='child', occurred='2026-12-03T02:01:02Z'),
+            record(10, 'usage.snapshot', usage('1', first, first, model='deepseek-flash'),
+                   sid='child', runtime='dsh', occurred='2026-12-03T02:01:03Z'),
+        ]
+        import_batch(self.store, page(0, 10, rows))
+        result = self.store.query()
+        self.assertAlmostEqual(result['summary']['estimated_cost'], 0.6)
+        self.assertEqual(result['summary']['request_coverage']['unmeasured_llm_requests'],
+                         {'total': 4, 'by_kind': {'session_title': 1, 'web_search': 3}, 'turns': 2})
+        parent = next(s for s in result['sessions'] if s['native_id'] == 'parent')
+        self.assertEqual(parent['request_coverage']['unmeasured_llm_requests'],
+                         {'total': 3, 'by_kind': {'session_title': 1, 'web_search': 2}, 'turns': 1})
+        self.assertEqual(parent['subtree']['request_coverage']['unmeasured_llm_requests'],
+                         {'total': 4, 'by_kind': {'session_title': 1, 'web_search': 3}, 'turns': 2})
+        overview = project_overview(result)
+        for turn in overview['turns']:
+            self.assertNotIn('unmeasured_llm_requests', turn)
+            self.assertGreater(turn['request_coverage']['unmeasured_llm_requests']['total'], 0)
+        detail = self.store.detail(parent['id'])
+        self.assertEqual(len(detail['turns'][0]['unmeasured_llm_requests']), 3)
+        self.assertEqual(detail['session']['request_coverage']['unmeasured_llm_requests']['total'], 3)
+
+    def test_dsh_unmeasured_requests_fallback_reads_archive_events_for_older_projections(self):
+        first = {'input_tokens': 1000000, 'cached_input_tokens': 0, 'output_tokens': 0, 'total_tokens': 1000000}
+        search = record(3, 'source.unknown', {'turn_id': '1', 'model': 'deepseek-flash'},
+                        sid='legacy-dsh', runtime='dsh', occurred='2026-12-03T02:00:03Z')
+        search['native_type'] = 'web/deepseek-search-llm-request'
+        old_fork_search = record(2, 'source.unknown', {'turn_id': '1', 'model': 'deepseek-flash'},
+                                 sid='legacy-dsh', runtime='dsh', occurred='2026-12-03T01:00:00Z')
+        old_fork_search['native_type'] = 'web/deepseek-search-llm-request'
+        rows = [
+            record(1, 'session.started', {'cwd': '/demo', 'created_at': '2026-12-03T02:00:00Z',
+                                          'forked_from_session_id': 'origin'},
+                   sid='legacy-dsh', runtime='dsh', occurred='2026-12-03T02:00:00Z'),
+            old_fork_search,
+            search,
+            record(4, 'turn.started', {'turn_id': '1'}, sid='legacy-dsh', runtime='dsh',
+                   occurred='2026-12-03T02:00:01Z'),
+            record(5, 'usage.snapshot', usage('1', first, first, model='deepseek-flash'),
+                   sid='legacy-dsh', runtime='dsh', occurred='2026-12-03T02:00:05Z'),
+        ]
+        import_batch(self.store, page(0, 5, rows))
+        # Simulate a persisted session row written before unmeasured projection existed.
+        key = json.dumps(['dsh', 'local', 'legacy-dsh'], separators=(',', ':'))
+        stored = json.loads(self.store.db.execute('SELECT body FROM sessions WHERE key=?', (key,)).fetchone()[0])
+        stored.pop('unmeasured_projection_version', None)
+        for t in stored['turns']:
+            t.pop('unmeasured_llm_requests', None)
+        self.store.db.execute('UPDATE sessions SET body=? WHERE key=?', (json.dumps(stored), key))
+        self.store.db.commit()
+
+        result = self.store.query()
+        self.assertEqual(result['summary']['request_coverage']['unmeasured_llm_requests'],
+                         {'total': 1, 'by_kind': {'web_search': 1}, 'turns': 1})
+        detail = self.store.detail(key)
+        self.assertEqual(len(detail['turns'][0]['unmeasured_llm_requests']), 1)
+        self.assertEqual(detail['turns'][0]['unmeasured_llm_requests'][0]['kind'], 'web_search')
 
 
 if __name__ == '__main__':

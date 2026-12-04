@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { coverageText, turnCost, turnTokens } from '../lib/coverage';
+import {
+  coverageText,
+  turnCost,
+  turnTokens,
+  unmeasuredCostBadge,
+  unmeasuredCostTooltip,
+} from '../lib/coverage';
 import type { Overview, Selection, Session, Turn } from '../types';
 import {
   aggregateCostComplete,
@@ -434,15 +440,22 @@ function TurnTable({
               </td>
               <td>{formatNumber(t.output_tokens)}</td>
               <td
+                className="cost-cell"
                 title={
-                  t.cost_basis === 'recorded'
+                  unmeasuredCostTooltip(t.request_coverage) ||
+                  (t.cost_basis === 'recorded'
                     ? 'pi 记录的请求成本，非实际账单'
                     : t.cost_basis === 'free'
                       ? '账号范围下的免费自动审查，非实际账单'
-                      : t.estimated_cost_reason || '按当前公开 API 列表价估算'
+                      : t.estimated_cost_reason || '按当前公开 API 列表价估算')
                 }
               >
                 {turnCost(t)}
+                {unmeasuredCostBadge(t.request_coverage) && (
+                  <small className="sub cost-missing">
+                    {unmeasuredCostBadge(t.request_coverage)}
+                  </small>
+                )}
               </td>
               <td>未知</td>
               <td>
@@ -592,6 +605,14 @@ function SessionTable({
                 </td>
                 <td className="cost-cell">
                   {formatCost(costKnown)}
+                  {unmeasuredCostBadge(aggregate.request_coverage) && (
+                    <small
+                      className="sub cost-missing"
+                      title={unmeasuredCostTooltip(aggregate.request_coverage)}
+                    >
+                      {unmeasuredCostBadge(aggregate.request_coverage)}
+                    </small>
+                  )}
                   <small className="sub">
                     {aggregate.cost_samples}/{aggregate.turns} 轮
                     {aggregate.cost_basis === 'recorded'
@@ -677,15 +698,22 @@ function SessionTable({
                 </small>
               </td>
               <td
+                className="cost-cell"
                 title={
-                  turn.cost_basis === 'recorded'
+                  unmeasuredCostTooltip(turn.request_coverage) ||
+                  (turn.cost_basis === 'recorded'
                     ? 'pi 记录的请求成本，非实际账单'
                     : turn.cost_basis === 'free'
                       ? '账号范围下的免费自动审查，非实际账单'
-                      : turn.estimated_cost_reason || '按当前公开 API 列表价估算'
+                      : turn.estimated_cost_reason || '按当前公开 API 列表价估算')
                 }
               >
                 {turnCost(turn)}
+                {unmeasuredCostBadge(turn.request_coverage) && (
+                  <small className="sub cost-missing">
+                    {unmeasuredCostBadge(turn.request_coverage)}
+                  </small>
+                )}
               </td>
               <td>
                 <span className="tag">{statusLabel(turn.status)}</span>

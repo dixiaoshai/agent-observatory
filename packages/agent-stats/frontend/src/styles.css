@@ -1080,8 +1080,12 @@ details p {
   white-space: normal;
 }
 .session-table .cost-cell .sub {
-  max-width: 110px;
+  max-width: 150px;
   white-space: normal;
+}
+.cost-missing {
+  color: #895c2c;
+  font-weight: 500;
 }
 .detail-table tbody .session-row.is-expanded {
   background: #dde4ee;

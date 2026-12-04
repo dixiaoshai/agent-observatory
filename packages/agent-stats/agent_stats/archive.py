@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from .codex import FIELDS, summarize_events, timestamp, usage_total
-from .usage import quarantine_request_totals
+from .usage import UNMEASURED_LLM_REQUEST_KINDS, quarantine_request_totals
 
 _COMMON = {'turn_id', 'root_turn_id', 'model'}
 _FIELDS = {
@@ -181,6 +181,11 @@ def _observation(event):
     }
     native, subtype = mapping.get(kind, ('archive_unknown', None))
     clean['type'] = subtype
+    if kind == 'source.unknown' and event.get('runtime') == 'dsh':
+        unmeasured_kind = UNMEASURED_LLM_REQUEST_KINDS.get(event.get('native_type'))
+        if unmeasured_kind:
+            native, subtype = 'unmeasured_llm_request', unmeasured_kind
+            clean.update(type=subtype, native_type=event.get('native_type'), event_id=event['event_id'])
     if kind == 'message.user':
         clean['prompt_title'] = data.get('title')
     if kind == 'message.assistant':

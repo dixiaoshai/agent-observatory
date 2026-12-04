@@ -10,7 +10,7 @@ from .codex import parse_rollout, timestamp
 from .codex_metadata import archived_project_name, metadata_home, project_name, read_project_metadata, read_session_titles
 from .dsh_metadata import archived_workspace_name, read_workspace_metadata
 from .pricing import PRICING, aggregate_cost, estimate_turn
-from .usage import aggregate_cache, quarantine_request_totals
+from .usage import UNMEASURED_LLM_REQUEST_KINDS, aggregate_cache, quarantine_request_totals
 
 SCHEMA_VERSION = 1
 
@@ -147,6 +147,7 @@ class Store:
         self.db.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, body TEXT NOT NULL)')
         self.db.execute('PRAGMA user_version=%d' % SCHEMA_VERSION)
         self.db.commit()
+        self._unmeasured_cache = None
 
     def import_paths(self, paths, instance='local'):
         if not isinstance(instance, str) or not instance:
@@ -290,6 +291,94 @@ class Store:
             return self.db.execute(sql + ' WHERE s.key=?', (session_id,))
         return self.db.execute(sql + ' ORDER BY s.key')
 
+    def _has_archive_events(self):
+        return self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_events'"
+        ).fetchone() is not None
+
+    def _archive_unmeasured_rows(self, session_id=None):
+        """Read dsh auxiliary LLM request events from archive_events for older projections."""
+        if not self._has_archive_events():
+            return {}
+        if session_id is not None:
+            rows = self.db.execute(
+                "SELECT session_key, body FROM archive_events WHERE session_key=? AND body LIKE '%-llm-request%'",
+                (session_id,),
+            ).fetchall()
+            grouped = {}
+            for key, body in rows:
+                grouped.setdefault(key, []).append(body)
+            return grouped
+        watermark = tuple(self.db.execute(
+            'SELECT archive_id, MAX(seq), COUNT(*) FROM archive_events GROUP BY archive_id ORDER BY archive_id'
+        ).fetchall())
+        cached = self._unmeasured_cache
+        if cached is not None and cached[0] == watermark:
+            return cached[1]
+        rows = self.db.execute(
+            "SELECT session_key, body FROM archive_events WHERE body LIKE '%-llm-request%'"
+        ).fetchall()
+        grouped = {}
+        for key, body in rows:
+            grouped.setdefault(key, []).append(body)
+        self._unmeasured_cache = (watermark, grouped)
+        return grouped
+
+    def _apply_archive_unmeasured(self, sessions, session_id=None):
+        """Attach unmeasured dsh auxiliary LLM requests on read so existing DBs need no reimport."""
+        pending = [s for s in sessions
+                   if s.get('source') == 'dsh' and s.get('unmeasured_projection_version') != 1]
+        if not pending:
+            return
+        grouped = self._archive_unmeasured_rows(session_id=session_id)
+        if not grouped:
+            return
+        for session in pending:
+            raw_events = grouped.get(session['id'])
+            if not raw_events:
+                continue
+            turns = session.get('turns') or []
+            if not turns:
+                continue
+            by_native = {t.get('native_id'): t for t in turns if isinstance(t.get('native_id'), str)}
+            source_path = session.get('source_path')
+            fork_started = timestamp(session.get('started_at')) if session.get('forked_from_id') else None
+            seen_ids = set()
+            for raw in raw_events:
+                try:
+                    event = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if event.get('runtime') != 'dsh' or event.get('kind') != 'source.unknown':
+                    continue
+                native_type = event.get('native_type')
+                kind = UNMEASURED_LLM_REQUEST_KINDS.get(native_type)
+                if not kind:
+                    continue
+                src = event.get('source') or {}
+                if source_path and src.get('path') and src.get('path') != source_path:
+                    continue
+                stamp = timestamp(event.get('occurred_at'))
+                if fork_started and (not stamp or stamp < fork_started):
+                    continue
+                event_id = event.get('event_id') or '%s:%s' % (src.get('line'), native_type)
+                if event_id in seen_ids:
+                    continue
+                seen_ids.add(event_id)
+                data = event.get('data') or {}
+                turn_id = data.get('turn_id') or data.get('root_turn_id')
+                target = by_native.get(turn_id) if isinstance(turn_id, str) else turns[0]
+                if target is None:
+                    continue
+                model = data.get('model') if isinstance(data.get('model'), str) and data.get('model') else None
+                target.setdefault('unmeasured_llm_requests', []).append({
+                    'kind': kind,
+                    'native_type': native_type,
+                    'timestamp': stamp,
+                    'line': src.get('line'),
+                    'model': model,
+                })
+
     def _all(self):
         sessions, warnings, workspace_metadata = [], [], {}
         for body, archived in self._session_rows():
@@ -302,6 +391,7 @@ class Store:
             if archived:
                 self._apply_workspace_name(data, workspace_metadata)
             sessions.append(data)
+        self._apply_archive_unmeasured(sessions)
         return sessions, warnings
 
     def query(self, filters=None):
@@ -426,6 +516,7 @@ class Store:
             return None
         if row[1]:
             self._apply_workspace_name(s, {})
+        self._apply_archive_unmeasured([s], session_id=session_id)
         warnings = [_LEGACY_PROJECTION_WARNING] if quarantined else []
         f = _filters(filters)
         sessions_by_id = {s['id']: s}

@@ -4,6 +4,32 @@
 USAGE_FIELDS = ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
                 'output_tokens', 'reasoning_output_tokens', 'total_tokens')
 
+# Auxiliary LLM requests observed in source logs whose response token usage is
+# not persisted by the harness. Never invent tokens or dollar amounts for them;
+# surface their counts alongside estimated costs so users see the coverage gap.
+UNMEASURED_LLM_REQUEST_KINDS = {
+    'web/deepseek-search-llm-request': 'web_search',
+    'session/title-llm-request': 'session_title',
+}
+
+
+def aggregate_unmeasured_requests(turns):
+    """Count observed auxiliary LLM requests whose source logs omit token usage."""
+    by_kind = {}
+    affected_turns = 0
+    total = 0
+    for turn in turns:
+        items = turn.get('unmeasured_llm_requests') or []
+        if not items:
+            continue
+        affected_turns += 1
+        for item in items:
+            kind = item.get('kind') if isinstance(item, dict) else None
+            key = kind if isinstance(kind, str) and kind else 'other'
+            by_kind[key] = by_kind.get(key, 0) + 1
+            total += 1
+    return {'total': total, 'by_kind': by_kind, 'turns': affected_turns}
+
 
 def summarize_records(turn):
     """Sum only present per-call facts; never recover gaps from synthetic counters."""
@@ -56,6 +82,7 @@ def aggregate_request_coverage(turns):
             'known_records': sum(field in r['usage'] for r in records),
             'unknown_records': sum(field not in r['usage'] for r in records),
         } for field in USAGE_FIELDS},
+        'unmeasured_llm_requests': aggregate_unmeasured_requests(turns),
     }
 
 

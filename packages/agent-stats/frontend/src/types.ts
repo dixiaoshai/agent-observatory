@@ -33,6 +33,18 @@ export interface Evidence {
   line: number;
   timestamp: string | null;
 }
+export interface UnmeasuredLlmRequest {
+  kind: string;
+  native_type: string;
+  timestamp: string | null;
+  line: number | null;
+  model: string | null;
+}
+export interface UnmeasuredLlmRequests {
+  total: number;
+  by_kind: Record<string, number>;
+  turns: number;
+}
 export interface RequestCoverage {
   scope: 'observed_usage_records';
   total_requests: null;
@@ -46,6 +58,7 @@ export interface RequestCoverage {
   unresolved_turns: number;
   attribution_uncertain_turns?: number;
   fields: Record<string, { known_records: number; unknown_records: number }>;
+  unmeasured_llm_requests?: UnmeasuredLlmRequests;
 }
 export interface Turn {
   id: string;
@@ -79,6 +92,7 @@ export interface Turn {
   api_estimated_cost_known?: Metric;
   usage_known?: Record<string, Metric>;
   usage_records?: { usage: Record<string, number>; cost_usd: Metric; model: string }[];
+  unmeasured_llm_requests?: UnmeasuredLlmRequest[];
   request_coverage?: RequestCoverage;
   estimated_cost_reason: string | null;
   cost_breakdown: { input: number; cached_input: number; output: number } | null;

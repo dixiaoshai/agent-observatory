@@ -148,6 +148,8 @@ def summarize_events(events, meta, warnings=None, instance='local', runtime='cod
     accounting_conflict = False
     gaps = {key: set() for key in FIELDS}
     record_ids = set()
+    unmeasured_ids = set()
+    pending_unmeasured = []
 
     def turn(tid, stamp, line, inferred=False):
         if not isinstance(tid, str) or not tid:
@@ -373,7 +375,27 @@ def summarize_events(events, meta, warnings=None, instance='local', runtime='cod
                 tool['output_bytes'] = p.get('output_bytes')
                 tool['ended_at'] = stamp
                 tool['status'] = 'result_observed'  # result is not proof of success
+        elif kind == 'unmeasured_llm_request':
+            event_id = p.get('event_id') or '%s:%s:%s' % (runtime, line, p.get('native_type') or '')
+            if event_id in unmeasured_ids:
+                continue
+            unmeasured_ids.add(event_id)
+            item = {
+                'kind': p.get('type') or 'other',
+                'native_type': p.get('native_type') or '',
+                'timestamp': stamp,
+                'line': line,
+                'model': p.get('model') if isinstance(p.get('model'), str) and p.get('model') else None,
+            }
+            target = explicit or active
+            if target:
+                t = turn(target, stamp, line, inferred=not bool(explicit))
+                t.setdefault('unmeasured_llm_requests', []).append(item)
+            else:
+                pending_unmeasured.append(item)
     result_turns = list(turns.values())
+    if pending_unmeasured and result_turns:
+        result_turns[0].setdefault('unmeasured_llm_requests', []).extend(pending_unmeasured)
     for sequence, t in enumerate(result_turns, 1):
         t['sequence'] = sequence
         roots = roots_by_turn.get(t['id'], set())
@@ -422,6 +444,7 @@ def summarize_events(events, meta, warnings=None, instance='local', runtime='cod
               'usage_accounting': usage_accounting,
               'cli_version': meta.get('cli_version'), 'turns': result_turns,
               **({'usage_projection_version': 2} if runtime in ('pi', 'dsh') else {}),
+              **({'unmeasured_projection_version': 1} if runtime == 'dsh' else {}),
               'warnings': warnings, 'revision_at': max((e[0] for e in events if e[0]), default=''),
               'event_count': len(events)}
     # Only the boolean account-scope evidence is kept: the raw identity is not

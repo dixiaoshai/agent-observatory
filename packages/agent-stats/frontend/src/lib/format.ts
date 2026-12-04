@@ -50,6 +50,12 @@ export const formatCost = (n: Metric | undefined) => {
   if (n > 0 && n < 0.0001) return '<$0.0001';
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 0.01 ? 4 : 2 })}`;
 };
+export const formatRate = (n: Metric | undefined) => {
+  if (n == null || !Number.isFinite(n)) return '未知';
+  if (n === 0) return '$0';
+  if (n > 0 && n < 0.0001) return '<$0.0001';
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+};
 export const compactNumber = (n: Metric | undefined) =>
   n == null
     ? '未知'

@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { coverageText, subtotal, turnCost, turnTokens } from '../lib/coverage';
+import {
+  coverageText,
+  subtotal,
+  turnCost,
+  turnTokens,
+  unmeasuredCount,
+  unmeasuredKindLabel,
+  unmeasuredKindsText,
+} from '../lib/coverage';
 import { getSession } from '../lib/api';
 import type { Filters, Selection, SessionDetail, Turn } from '../types';
 import { ContentTimeline } from './ContentTimeline';
@@ -117,6 +125,13 @@ export function SessionDialog({
             工作区 {filters.project || '全部'}
           </p>
           <p className="metadata">{coverageText(detail.session.request_coverage)}</p>
+          {!selection?.turnId && unmeasuredCount(detail.session.request_coverage) > 0 && (
+            <p className="notice">
+              本会话观测到 {unmeasuredCount(detail.session.request_coverage)} 次未记录 token
+              用量的辅助 LLM 请求（{unmeasuredKindsText(detail.session.request_coverage)}
+              ），未计入当前估算费用；实际账单会高于此估算。
+            </p>
+          )}
           {detail.warnings.map((warning, i) => (
             <p className="notice" key={`${i}-${warning}`}>
               {warning}
@@ -211,6 +226,14 @@ function TurnDetail({ turn }: { turn: Turn }) {
           ] as [string, string],
         ]
       : []),
+    ...(unmeasuredCount(turn.request_coverage) > 0
+      ? [
+          [
+            '未计入费用调用',
+            `${unmeasuredCount(turn.request_coverage)} 次（${unmeasuredKindsText(turn.request_coverage)}）· 源日志无 token 用量，未计入上方估算`,
+          ] as [string, string],
+        ]
+      : []),
     ['观测范围', coverageText(turn.request_coverage)],
     ...(turn.cost_breakdown
       ? [
@@ -266,6 +289,20 @@ function TurnDetail({ turn }: { turn: Turn }) {
         </div>
       ) : (
         <p className="detail-note">没有可归属的工具记录；这不证明完整观测到零调用。</p>
+      )}
+      {turn.unmeasured_llm_requests && turn.unmeasured_llm_requests.length > 0 && (
+        <details>
+          <summary>
+            未计入费用的辅助 LLM 请求（{turn.unmeasured_llm_requests.length} 次 · 源日志无 token
+            用量）
+          </summary>
+          {turn.unmeasured_llm_requests.map((item, index) => (
+            <p key={`${item.line ?? index}-${item.timestamp ?? index}-${item.native_type}`}>
+              {unmeasuredKindLabel(item.kind)}（{item.native_type}）
+              {item.line != null ? ` · 第 ${item.line} 行` : ''} · {formatDate(item.timestamp)}
+            </p>
+          ))}
+        </details>
       )}
       <details>
         <summary>事件定位（最多 100 条）</summary>

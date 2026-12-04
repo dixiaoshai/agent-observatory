@@ -8,14 +8,18 @@ from .usage import aggregate_request_coverage
 
 PRICING = {
     'currency': 'USD',
-    'checked_at': '2026-11-20',
+    'checked_at': '2026-12-04',
     'sources': [
         {'label': 'OpenAI 官方价格',
          'url': 'https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true'},
         {'label': 'DeepSeek 官方价格',
          'url': 'https://api-docs.deepseek.com/quick_start/pricing/'},
+        {'label': 'Google Gemini 官方价格',
+         'url': 'https://ai.google.dev/gemini-api/docs/pricing'},
+        {'label': 'Anthropic Claude 官方价格',
+         'url': 'https://platform.claude.com/docs/en/about-claude/pricing'},
     ],
-    'basis': '当前公开 API 列表价估算（OpenAI Standard 短上下文；DeepSeek peak 时段）',
+    'basis': '当前公开 API 列表价估算（OpenAI Standard 短上下文；DeepSeek peak 时段；Gemini 4 Paid Tier；Claude 5.5 Standard）',
     'assumptions': [
         '按当前公开单价估算历史 Token 的 API 等价费用，不是实际账单或订阅扣费。',
         'OpenAI 模型按 Standard 短上下文费率；轮次聚合无法还原逐请求长上下文加价或实际服务等级。',
@@ -23,6 +27,10 @@ PRICING = {
         '其余时段（含周末）为 off-peak 半价；中国法定节假日未还原，缺少请求时间时按 peak 价上限估算。',
         'DeepSeek 的缓存命中价对应缓存输入、未命中价对应普通输入；未记录缓存写入时按无单独计费写入估算，'
         '已记录写入但缺少 TTL 时无法估算。',
+        'Gemini 4 模型按 Google Gemini API Standard Paid Tier 费率（统一 1M 上下文，隐式缓存价对应缓存输入，输出含思考 Token）；'
+        '通过 Gemini 订阅访问时仍按公开 API 等价估算，不代表实际账单。',
+        'Claude 5.5 模型按 Anthropic API Standard 费率（缓存读取价对应缓存输入，不含 Fast mode、地区路由加价及缓存写入费用）；'
+        '未记录缓存写入时按无单独计费写入估算，已记录写入但缺少 TTL 时无法估算。',
         '普通输入 = 输入 − 缓存输入；推理已包含在输出中，不再相加。不含工具等附加费。',
         '无匹配公开单价或缺少有效分类用量时保留未知；覆盖不完整时仅展示已知小计。',
         'codex-auto-review 没有公开列表价；仅当来源明确标记会话为账号范围（account_scoped=true）且轮次开始时间不早于 '
@@ -61,6 +69,18 @@ PRICING = {
             'off_peak': {'input': .66, 'cached_input': .022, 'output': 1.98},
             'note': 'peak 价；off-peak 半价',
         },
+        'gemini-4-carbon': {'input': 4, 'cached_input': .20, 'output': 20,
+                            'note': 'Paid Tier 价；仅隐式缓存'},
+        'gemini-4-argon': {'input': 4, 'cached_input': .20, 'output': 20,
+                           'note': '已弃用，2026-12-15 起路由至 gemini-4-carbon；同价'},
+        'gemini-4-neon': {'input': 3, 'cached_input': .15, 'output': 15,
+                          'note': 'Paid Tier 价；仅隐式缓存'},
+        'gemini-4-hydrogen': {'input': 1.5, 'cached_input': .075, 'output': 7.5,
+                              'note': 'Paid Tier 价；仅隐式缓存'},
+        'claude-opus-5-5': {'input': 4, 'cached_input': .20, 'output': 20,
+                            'note': 'Standard 价；不含 Fast mode 与缓存写入加价'},
+        'claude-sonnet-5-5': {'input': 2, 'cached_input': .10, 'output': 10,
+                              'note': 'Standard 价；不含缓存写入加价'},
     },
 }
 
@@ -132,6 +152,8 @@ def estimate_turn(turn):
         return _estimate_records(turn)
     result = dict(turn, estimated_cost=None, estimated_cost_reason=None, cost_breakdown=None,
                   cost_basis=None, cost_source=None)
+    if turn.get('unmeasured_llm_requests'):
+        result['request_coverage'] = aggregate_request_coverage([turn])
 
     def unavailable(reason):
         result['estimated_cost_reason'] = reason

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { coverageText } from '../lib/coverage';
+import { coverageText, unmeasuredCount, unmeasuredKindsText } from '../lib/coverage';
 import { pageHref } from '../lib/pageRoute';
 import type { Overview as OverviewData, Selection } from '../types';
 import {
@@ -9,6 +9,7 @@ import {
   formatDate,
   formatNumber,
   formatPercent,
+  formatRate,
   projectName,
   sessionName,
   turnName,
@@ -187,9 +188,9 @@ export function Overview({
                     {model}
                     {price.note && <small className="sub">{price.note}</small>}
                   </td>
-                  <td>{formatCost(price.input)}</td>
-                  <td>{formatCost(price.cached_input)}</td>
-                  <td>{formatCost(price.output)}</td>
+                  <td>{formatRate(price.input)}</td>
+                  <td>{formatRate(price.cached_input)}</td>
+                  <td>{formatRate(price.output)}</td>
                 </tr>
               ))}
             </tbody>
@@ -197,7 +198,8 @@ export function Overview({
         </div>
         <p>
           单价单位：USD / 百万 Token。OpenAI 行为 Standard 短上下文；DeepSeek 行列出 peak
-          价，off-peak 价按请求时间套用。
+          价，off-peak 价按请求时间套用；Gemini 4 行为 Standard Paid Tier（隐式缓存）；Claude 5.5
+          行为 Standard 价。
         </p>
       </details>
 
@@ -365,6 +367,13 @@ function CostSummary({ data }: { data: OverviewData }) {
         {s.estimated_cost == null && value != null ? '已知小计 · ' : ''}
         {freeTurns > 0 ? `含免费自动审查 ${freeTurns} 轮 · ` : ''}构成覆盖 {rows.length}/{s.turns}
         轮；仅按已估算分类拆分。
+        {unmeasuredCount(s.request_coverage) > 0 && (
+          <span className="cost-missing">
+            {' '}
+            未计入费用：{unmeasuredCount(s.request_coverage)} 次无用量辅助调用（
+            {unmeasuredKindsText(s.request_coverage)}），实际账单会高于此估算。
+          </span>
+        )}
       </p>
     </article>
   );

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageText, turnCost, turnTokens } from '../src/lib/coverage.ts';
+import {
+  coverageText,
+  turnCost,
+  turnTokens,
+  unmeasuredCostBadge,
+  unmeasuredCostTooltip,
+  unmeasuredCount,
+  unmeasuredKindsText,
+} from '../src/lib/coverage.ts';
 
 const coverage = {
   scope: 'observed_usage_records',
@@ -44,4 +52,26 @@ test('zero and old API values survive without coverage', () => {
   assert.doesNotMatch(turnCost({ estimated_cost: 0 }), /小计/);
   assert.equal(turnTokens({ token_total: 0 }), '0');
   assert.match(coverageText(), /请求总数\/覆盖未知/);
+  assert.equal(unmeasuredCount(), 0);
+  assert.equal(unmeasuredCostBadge(), null);
+  assert.equal(unmeasuredCostTooltip(), undefined);
+});
+
+test('unmeasured auxiliary LLM requests are surfaced in cost badges and coverage text', () => {
+  const withMissing = {
+    ...coverage,
+    unmeasured_llm_requests: {
+      total: 30,
+      by_kind: { session_title: 3, web_search: 27 },
+      turns: 4,
+    },
+  };
+  assert.equal(unmeasuredCount(withMissing), 30);
+  assert.equal(unmeasuredKindsText(withMissing), '联网搜索 27 · 标题生成 3');
+  assert.equal(unmeasuredCostBadge(withMissing), '缺 30 次未计费（搜索 27 · 标题 3）');
+  assert.match(
+    unmeasuredCostTooltip(withMissing) ?? '',
+    /30 次未记录 token 用量的辅助 LLM 请求（联网搜索 27 · 标题生成 3）/,
+  );
+  assert.match(coverageText(withMissing), /另有未记用量辅助调用 30 次（联网搜索 27 · 标题生成 3）/);
 });

@@ -63,6 +63,8 @@ class PricingTests(unittest.TestCase):
         labels = [source['label'] for source in PRICING['sources']]
         self.assertIn('OpenAI 官方价格', labels)
         self.assertIn('DeepSeek 官方价格', labels)
+        self.assertIn('Google Gemini 官方价格', labels)
+        self.assertIn('Anthropic Claude 官方价格', labels)
 
     def test_added_openai_models_use_verified_standard_rates(self):
         cases = {
@@ -80,6 +82,52 @@ class PricingTests(unittest.TestCase):
                 self.assertAlmostEqual(result['estimated_cost'], expected)
                 self.assertEqual(result['cost_basis'], 'estimated')
                 self.assertEqual(result['cost_source'], 'model_rates')
+
+    def test_gemini_4_and_claude_5_5_models_use_verified_rates(self):
+        cases = {
+            'gemini-4-carbon': (2.58, {'input': .4, 'cached_input': .18, 'output': 2}),
+            'gemini-4-argon': (2.58, {'input': .4, 'cached_input': .18, 'output': 2}),
+            'gemini-4-neon': (1.935, {'input': .3, 'cached_input': .135, 'output': 1.5}),
+            'gemini-4-hydrogen': (.9675, {'input': .15, 'cached_input': .0675, 'output': .75}),
+            'claude-opus-5-5': (2.58, {'input': .4, 'cached_input': .18, 'output': 2}),
+            'claude-sonnet-5-5': (1.29, {'input': .2, 'cached_input': .09, 'output': 1}),
+        }
+        for model, (expected, breakdown) in cases.items():
+            with self.subTest(model=model):
+                result = estimate_turn(turn(model=model))
+                self.assertAlmostEqual(result['estimated_cost'], expected)
+                self.assertEqual(result['cost_breakdown'], breakdown)
+                self.assertEqual(result['cost_basis'], 'estimated')
+                self.assertEqual(result['cost_source'], 'model_rates')
+        # Subscription orchestrator wrappers have no public API list price and stay unknown.
+        wrapper = estimate_turn(turn(model='gemini-pro-orchestrator-neon'))
+        self.assertIsNone(wrapper['estimated_cost'])
+        self.assertTrue(wrapper['estimated_cost_reason'])
+        # Claude cache writes without TTL stay unknown instead of silently ignoring write fees.
+        writes = estimate_turn(turn(model='claude-opus-5-5', cache_write_input_tokens=100))
+        self.assertIsNone(writes['estimated_cost'])
+        self.assertIn('TTL', writes['estimated_cost_reason'])
+
+    def test_gemini_usage_records_estimate_known_subtotal(self):
+        def record(model, inp, cached, out):
+            return {
+                'usage': {'input_tokens': inp, 'cached_input_tokens': cached,
+                          'output_tokens': out, 'total_tokens': inp + out},
+                'model': model, 'cost_usd': None, 'cost_source': None,
+                'timestamp': '2026-12-04T12:00:00Z',
+            }
+        merged = estimate_turn(turn(
+            model='gemini-4-neon', input_tokens=None, cached_input_tokens=None,
+            output_tokens=None, token_total=None,
+            usage_records=[
+                record('gemini-4-neon', 1000000, 900000, 100000),
+                record('gemini-4-hydrogen', 1000000, 900000, 100000),
+            ],
+        ))
+        self.assertAlmostEqual(merged['estimated_cost'], 2.9025)
+        self.assertAlmostEqual(merged['estimated_cost_known'], 2.9025)
+        self.assertEqual(merged['cost_basis'], 'estimated')
+        self.assertEqual(merged['cost_source'], 'model_rates')
 
     def test_deepseek_peak_and_off_peak_rates(self):
         peak = turn(model='deepseek-flash', input_tokens=1000000, cached_input_tokens=0,
